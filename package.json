@@ -8,6 +8,7 @@
     "test": "node --test test/*.test.js",
     "test:ui": "node test/ui-smoke.mjs",
     "test:ui:relay": "node test/ui-smoke.mjs relay",
+    "test:ui:six": "node test/ui-smoke.mjs six",
     "test:net": "node test/net-scenarios.mjs",
     "serve": "npx --yes http-server -c-1 -p 8080 ."
   },

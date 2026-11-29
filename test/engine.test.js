@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   RESOURCES, COSTS, LIMITS, WIN_POINTS, createGame, applyAction, legalSpots, legalRaiderHexes,
   victoryPoints, tradeRate, longestConduit, publicView, random, handTotal, emptyHand,
+  PLAYER_COLORS, PLAYER_COLOR_NAMES, actor, buildBlocker, LAYOUT_SIZES,
 } from '../js/engine.js';
 
 const three = () => createGame({ players: [{ name: 'Ana' }, { name: 'Ben' }, { name: 'Cy' }], seed: 1234 });
@@ -71,9 +72,10 @@ test('same seed gives the same game', () => {
   assert.notDeepEqual(other.board.hexes.map((h) => h.res), three().board.hexes.map((h) => h.res));
 });
 
-test('rejects fewer than 2 or more than 4 players', () => {
+test('rejects fewer than 2 or more than 6 players', () => {
   assert.throws(() => createGame({ players: [{ name: 'Solo' }] }));
-  assert.throws(() => createGame({ players: Array(5).fill({ name: 'x' }) }));
+  assert.throws(() => createGame({ players: Array(7).fill({ name: 'x' }) }));
+  for (const n of [2, 3, 4, 5, 6]) assert.equal(createGame({ players: Array(n).fill({ name: 'x' }), seed: n }).players.length, n);
 });
 
 test('setup runs in snake order and the second outpost pays out', () => {
@@ -452,4 +454,204 @@ test('a full random 4-player game runs to a winner without errors', () => {
   }
   assert.equal(s.phase, 'gameover', `no winner after ${steps} steps`);
   assert.ok(victoryPoints(s, s.winner) >= WIN_POINTS);
+});
+
+// ---------- 5 and 6 players ----------
+
+const crew = (n, seed = 21) => createGame({ players: Array.from({ length: n }, (_, i) => ({ name: `P${i + 1}` })), seed });
+
+test('5 and 6 players get the large 29-tile belt with 9 beacons and 6 colours', () => {
+  assert.equal(crew(4).board.layout, 'standard');
+  for (const n of [5, 6]) {
+    const s = crew(n);
+    const { hexes, edges, beacons } = s.board;
+    assert.equal(s.board.layout, 'large');
+    assert.equal(hexes.length, 29);
+    assert.equal(LAYOUT_SIZES.large.tiles, 29);
+    assert.equal(hexes.filter((h) => h.res === 'void').length, 1);
+    const count = (res) => hexes.filter((h) => h.res === res).length;
+    assert.deepEqual(RESOURCES.map(count), [6, 6, 5, 5, 6]);
+    const nums = hexes.filter((h) => h.res !== 'void').map((h) => h.num).sort((a, b) => a - b);
+    assert.deepEqual(nums, [2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 11, 12, 12]);
+    const hot = (h) => h.num === 6 || h.num === 8;
+    for (const h of hexes) if (hot(h)) assert.ok(!h.neighbors.some((x) => hot(hexes[x])), 'two hot numbers touch');
+    assert.equal(beacons.length, 9);
+    assert.equal(beacons.filter((b) => b.res === null).length, 4);
+    const seen = new Set();
+    for (const b of beacons) {
+      assert.equal(edges[b.edge].hexes.length, 1, 'beacon not on the rim');
+      for (const v of edges[b.edge].v) { assert.ok(!seen.has(v), 'two beacons share a corner'); seen.add(v); }
+    }
+  }
+  const six = crew(6);
+  assert.deepEqual(six.players.map((p) => p.color), PLAYER_COLORS);
+  assert.equal(new Set(PLAYER_COLORS).size, 6);
+  assert.equal(new Set(PLAYER_COLOR_NAMES).size, 6);
+});
+
+test('6-player setup runs in snake order', () => {
+  const s = crew(6);
+  const order = [];
+  while (s.phase === 'setup') {
+    const pid = s.current;
+    if (s.setup.step === 'outpost') order.push(pid);
+    act(s, pid, { type: 'build', item: s.setup.step, at: legalSpots(s, pid, s.setup.step)[0] });
+  }
+  const round = Array.from({ length: 6 }, (_, i) => (s.first + i) % 6);
+  assert.deepEqual(order, [...round, ...round.slice().reverse()]);
+  assert.equal(s.phase, 'roll');
+  assert.equal(s.current, s.first);
+});
+
+test('with 6 players, ending a turn starts a supply run for the player 3 seats on', () => {
+  const s = crew(6);
+  playSetup(s);
+  const me = s.current;
+  const sp = (me + 3) % 6;
+  rigRoll(s, 6);
+  act(s, me, { type: 'roll' });
+  s.players[sp].hand = rich();
+  act(s, me, { type: 'endTurn' });
+  assert.equal(s.phase, 'supply');
+  assert.deepEqual(s.supply, { pid: sp });
+  assert.equal(actor(s), sp);
+  assert.equal(s.current, me, 'the turn player stays current during the supply run');
+
+  // The turn player is done; nobody rolls or offers trades now.
+  assert.equal(applyAction(s, me, { type: 'build', item: 'conduit', at: legalSpots(s, me, 'conduit')[0] ?? 0 }).ok, false);
+  assert.equal(applyAction(s, me, { type: 'endTurn' }).ok, false);
+  assert.equal(applyAction(s, sp, { type: 'roll' }).ok, false);
+  assert.equal(applyAction(s, sp, { type: 'offerTrade', give: { ice: 1 }, want: { metal: 1 } }).ok, false);
+  const other = (me + 1) % 6;
+  assert.equal(applyAction(s, other, { type: 'bankTrade', give: 'ice', get: 'metal' }).ok, false);
+
+  // The supply player may bank-trade and build.
+  assert.equal(buildBlocker(s, sp, 'conduit'), null);
+  const before = handTotal(s.players[sp].hand);
+  act(s, sp, { type: 'bankTrade', give: 'ice', get: 'metal' });
+  assert.equal(handTotal(s.players[sp].hand), before - tradeRate(s, sp, 'ice') + 1);
+  const spot = legalSpots(s, sp, 'conduit')[0];
+  act(s, sp, { type: 'build', item: 'conduit', at: spot });
+  assert.equal(s.conduits[spot], sp);
+
+  // Done: the next player in seat order rolls.
+  act(s, sp, { type: 'endTurn' });
+  assert.equal(s.phase, 'roll');
+  assert.equal(s.supply, null);
+  assert.equal(s.current, (me + 1) % 6);
+});
+
+test('with 5 players the supply run also goes 3 seats on, and is skipped below 2 cards', () => {
+  const s = crew(5, 8);
+  playSetup(s);
+  const me = s.current;
+  const sp = (me + 3) % 5;
+  act(s, me, { type: 'roll' });
+  if (s.phase !== 'main') { s.phase = 'main'; s.discards = {}; }
+  s.players[sp].hand = { ...emptyHand(), ice: 1 };
+  act(s, me, { type: 'endTurn' });
+  assert.equal(s.phase, 'roll', 'skipped: one card cannot buy or trade anything');
+  assert.equal(s.current, (me + 1) % 5);
+  assert.match(s.log.at(-2).text, /too few cards for a supply run/);
+
+  const me2 = s.current;
+  const sp2 = (me2 + 3) % 5;
+  act(s, me2, { type: 'roll' });
+  if (s.phase !== 'main') { s.phase = 'main'; s.discards = {}; }
+  s.players[sp2].hand = { ...emptyHand(), ice: 1, carbon: 1 };
+  act(s, me2, { type: 'endTurn' });
+  assert.equal(s.phase, 'supply');
+  assert.equal(actor(s), sp2);
+});
+
+test('2-4 player games have no supply runs', () => {
+  for (const n of [2, 3, 4]) {
+    const s = crew(n);
+    playSetup(s);
+    const me = s.current;
+    act(s, me, { type: 'roll' });
+    if (s.phase !== 'main') { s.phase = 'main'; s.discards = {}; }
+    for (const p of s.players) p.hand = rich();
+    act(s, me, { type: 'endTurn' });
+    assert.equal(s.phase, 'roll');
+    assert.equal(s.current, (me + 1) % n);
+  }
+});
+
+test('a supply run can win the game', () => {
+  const s = crew(6, 5);
+  playSetup(s);
+  const me = s.current;
+  const sp = (me + 3) % 6;
+  act(s, me, { type: 'roll' });
+  if (s.phase !== 'main') { s.phase = 'main'; s.discards = {}; }
+  s.players[sp].hand = Object.fromEntries(RESOURCES.map((r) => [r, 500]));
+  act(s, me, { type: 'endTurn' });
+  assert.equal(s.phase, 'supply');
+  for (let i = 0; i < 300 && s.phase !== 'gameover'; i++) {
+    const colony = legalSpots(s, sp, 'colony');
+    const outpost = legalSpots(s, sp, 'outpost');
+    const c = { outpost: 0, colony: 0 };
+    for (const b of Object.values(s.buildings)) if (b.owner === sp) c[b.kind]++;
+    if (colony.length && c.colony < LIMITS.colony) act(s, sp, { type: 'build', item: 'colony', at: colony[0] });
+    else if (outpost.length && c.outpost < LIMITS.outpost) act(s, sp, { type: 'build', item: 'outpost', at: outpost[0] });
+    else {
+      const options = legalSpots(s, sp, 'conduit');
+      const scored = options.map((e) => ({ e, open: s.board.edges[e].v.filter((v) => !s.buildings[v]).length })).sort((a, b) => b.open - a.open);
+      act(s, sp, { type: 'build', item: 'conduit', at: scored[(i * 7) % scored.length].e });
+    }
+  }
+  assert.equal(s.phase, 'gameover');
+  assert.equal(s.winner, sp);
+});
+
+function playRandomGame(s) {
+  playSetup(s);
+  const pick = (arr) => arr[Math.floor(random(s) * arr.length)];
+  let steps = 0;
+  let supplyRuns = 0;
+  let supplyBuilds = 0;
+  while (s.phase !== 'gameover' && steps < 40000) {
+    steps++;
+    const me = actor(s);
+    if (s.phase === 'roll') { act(s, me, { type: 'roll' }); continue; }
+    if (s.phase === 'discard') {
+      const pid = Number(Object.keys(s.discards)[0]);
+      const hand = { ...s.players[pid].hand };
+      const cards = emptyHand();
+      let need = s.discards[pid];
+      for (const r of RESOURCES) { const n = Math.min(hand[r], need); cards[r] = n; need -= n; }
+      act(s, pid, { type: 'discard', cards });
+      continue;
+    }
+    if (s.phase === 'moveRaider') { act(s, me, { type: 'moveRaider', hex: pick(legalRaiderHexes(s)) }); continue; }
+    if (s.phase === 'steal') { act(s, me, { type: 'steal', victim: s.stealFrom[0] }); continue; }
+    // main or supply run: build whatever is affordable, trade with the bank when stuck, then end.
+    let did = false;
+    for (const item of ['colony', 'outpost', 'conduit']) {
+      const r = applyAction(s, me, { type: 'build', item, at: pick(legalSpots(s, me, item).concat([-1])) });
+      if (r.ok) { did = true; if (s.phase === 'supply') supplyBuilds++; break; }
+    }
+    if (did) continue;
+    const hand = s.players[me].hand;
+    const give = RESOURCES.find((r) => hand[r] >= tradeRate(s, me, r) + 1);
+    if (give) {
+      const get = RESOURCES.filter((r) => r !== give).sort((a, b) => hand[a] - hand[b])[0];
+      act(s, me, { type: 'bankTrade', give, get });
+      continue;
+    }
+    act(s, me, { type: 'endTurn' });
+    if (s.phase === 'supply') supplyRuns++;
+  }
+  assert.equal(s.phase, 'gameover', `no winner after ${steps} steps`);
+  assert.ok(victoryPoints(s, s.winner) >= WIN_POINTS);
+  return { steps, supplyRuns, supplyBuilds };
+}
+
+test('full random 5- and 6-player games run to a winner, with supply runs', () => {
+  for (const [n, seed] of [[5, 11], [6, 7], [6, 42]]) {
+    const r = playRandomGame(crew(n, seed));
+    assert.ok(r.supplyRuns > 0, `${n} players: no supply runs`);
+    assert.ok(r.supplyBuilds > 0, `${n} players: nobody built on a supply run`);
+  }
 });

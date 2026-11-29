@@ -1,8 +1,10 @@
 // Phone controller: shows your hand, lets you pick spots on a mini board and sends actions to the TV.
 import {
-  RESOURCES, RESOURCE_INFO, COSTS, ITEM_NAMES, LIMITS, WIN_POINTS,
+  RESOURCES, COSTS, ITEM_NAMES, LIMITS, WIN_POINTS, RESOURCE_INFO,
   legalSpots, legalRaiderHexes, buildBlocker, tradeRate, canAfford, handTotal, emptyHand, countPieces,
+  actor, canBuildNow, MAX_PLAYERS, BIG_GAME,
 } from './engine.js';
+import { rulesHtml } from './rules.js';
 import { renderBoard, onBoardPick, esc } from './render.js';
 import { iconSvg } from './icons.js';
 import { createClient, cleanRoomCode, netMode } from './net.js';
@@ -49,6 +51,7 @@ const ui = {
   offerWant: emptyHand(),
   discardSel: emptyHand(),
   toast: '',
+  rulesOpen: false,
 };
 
 let client = null;
@@ -174,14 +177,14 @@ function onMessage(msg) {
 
 function onNewState(before, v) {
   const me = v.you;
-  const myTurnNow = v.current === me && v.phase !== 'gameover';
-  const myTurnBefore = before && before.current === me && before.phase === v.phase;
-  if (myTurnNow && !myTurnBefore && (v.phase === 'roll' || v.phase === 'setup')) buzz([80, 60, 80]);
+  const myTurnNow = actor(v) === me && v.phase !== 'gameover';
+  const myTurnBefore = before && actor(before) === me && before.phase === v.phase;
+  if (myTurnNow && !myTurnBefore && (v.phase === 'roll' || v.phase === 'setup' || v.phase === 'supply')) buzz([80, 60, 80]);
   if (v.trade && v.trade.from !== me && (!before?.trade || before.trade.id !== v.trade.id)) buzz([40]);
   if (v.phase === 'discard' && v.discards[me] && before?.phase !== 'discard') buzz([200]);
   // Reset transient UI when the situation changes.
-  if (v.phase !== 'main' || v.current !== me) { ui.pick = null; ui.panel = 'actions'; }
-  if (!before || before.phase !== v.phase || before.current !== v.current) ui.selected = null;
+  if (!canBuildNow(v, me)) { ui.pick = null; ui.panel = 'actions'; }
+  if (!before || before.phase !== v.phase || actor(before) !== actor(v)) ui.selected = null;
   if (v.phase !== 'discard') ui.discardSel = emptyHand();
   const hand = v.players[me].hand;
   for (const r of RESOURCES) ui.offerGive[r] = Math.min(ui.offerGive[r], hand[r]);
@@ -202,10 +205,10 @@ function toast(text) {
 
 function activePick(v) {
   const me = v.you;
-  if (v.current !== me) return null;
+  if (actor(v) !== me) return null;
   if (v.phase === 'setup') return { item: v.setup.step, kind: v.setup.step === 'outpost' ? 'vertex' : 'edge', ids: legalSpots(v, me, v.setup.step) };
   if (v.phase === 'moveRaider') return { item: 'raider', kind: 'hex', ids: legalRaiderHexes(v) };
-  if (v.phase === 'main' && ui.pick) {
+  if (canBuildNow(v, me) && ui.pick) {
     const item = ui.pick.item;
     return { item, kind: item === 'conduit' ? 'edge' : 'vertex', ids: legalSpots(v, me, item) };
   }
@@ -248,6 +251,7 @@ function renderJoin() {
     <label>Room code<input name="room" value="${esc(ui.room)}" maxlength="8" autocapitalize="characters" autocomplete="off" required></label>
     <label>Your name<input name="name" value="${esc(ui.name)}" maxlength="16" autocomplete="nickname" required></label>
     <button class="btn primary big" type="submit">Join</button>
+    <button class="btn ghost" type="button" data-do="rules">How to play</button>
     ${ui.error ? `<div class="error" role="alert"><b>${esc(ui.error)}</b>${ui.errorDetail ? `<br>${esc(ui.errorDetail)}` : ''}</div>` : ''}
     ${ui.mode !== 'auto' ? `<p class="muted">Connection mode: ${esc(ui.mode)}</p>` : ''}
   </form>`;
@@ -269,8 +273,13 @@ function renderLobby() {
     <h2>Room ${esc(l.room)}</h2>
     <ul class="plist">${rows}</ul>
     <button class="btn primary big" data-do="start" ${l.players.length >= 2 ? '' : 'disabled'}>Start game</button>
-    <p class="muted">${l.players.length < 2 ? 'Waiting for at least one more player.' : 'Start when everyone is in (up to 4).'}</p>
-    <button class="btn ghost" data-do="leave">Leave room</button>
+    <p class="muted">${l.players.length < 2 ? 'Waiting for at least one more player.'
+    : l.players.length >= BIG_GAME ? `${l.players.length} players: bigger belt and supply runs. Start when everyone is in (up to ${MAX_PLAYERS}).`
+      : `Start when everyone is in (up to ${MAX_PLAYERS}).`}</p>
+    <div class="row">
+      <button class="btn grow" data-do="rules">How to play</button>
+      <button class="btn ghost grow" data-do="leave">Leave room</button>
+    </div>
     <p class="muted small">${linkLabel()}</p>
   </div>`;
 }
@@ -281,9 +290,12 @@ function renderGame() {
   const p = v.players[me];
   const pick = activePick(v);
   const sel = selectedFor(pick);
-  const cur = v.players[v.current];
-  const myTurn = v.current === me;
-  const turnText = v.phase === 'gameover' ? 'Game over' : myTurn ? 'Your turn' : `${esc(cur.name)}'s turn`;
+  const cur = v.players[actor(v)];
+  const myTurn = actor(v) === me;
+  const supply = v.phase === 'supply';
+  const turnText = v.phase === 'gameover' ? 'Game over'
+    : supply ? (myTurn ? 'Your supply run' : `${esc(cur.name)}'s supply run`)
+      : myTurn ? 'Your turn' : `${esc(cur.name)}'s turn`;
   const map = renderBoard(v, {
     compact: true,
     highlight: pick ? { kind: pick.kind, ids: pick.ids } : null,
@@ -296,6 +308,7 @@ function renderGame() {
       <span class="dot"></span><b class="me-name">${esc(p.name)}</b>
       <span class="pts">${p.points}<small>/${WIN_POINTS}</small></span>
       <span class="turn ${myTurn ? 'mine' : ''}" style="--tc:${cur.color}">${turnText}</span>
+      <button class="help-btn" data-do="rules" aria-label="How to play">?</button>
     </header>
     ${ui.link !== 'up' ? '<div class="linkbar" role="status">Reconnecting to the TV… <span id="linkstep"></span></div>' : ''}
     <div class="map" id="map">${map}</div>
@@ -315,7 +328,7 @@ function renderToast() {
 function panelHtml(v, pick, sel) {
   const me = v.you;
   const hand = v.players[me].hand;
-  const cur = v.players[v.current];
+  const cur = v.players[actor(v)];
 
   if (v.phase === 'gameover') {
     const w = v.players[v.winner];
@@ -335,7 +348,7 @@ function panelHtml(v, pick, sel) {
   if (pick) {
     const names = { outpost: 'an outpost', conduit: 'a conduit', colony: 'a colony', raider: 'the raiders' };
     const where = { vertex: 'corner', edge: 'edge', hex: 'tile' }[pick.kind];
-    const canCancel = v.phase === 'main';
+    const canCancel = canBuildNow(v, me);
     const header = v.phase === 'setup'
       ? `Setup: place ${names[pick.item]} for free`
       : pick.item === 'raider' ? 'Move the raiders to block a tile' : `Build ${names[pick.item]}`;
@@ -347,8 +360,10 @@ function panelHtml(v, pick, sel) {
       </div>`;
   }
 
-  if (v.current !== me) {
-    let html = waiting(`${esc(cur.name)} is ${v.phase === 'setup' ? 'placing pieces' : v.phase === 'roll' ? 'about to roll' : 'taking their turn'}.`);
+  if (actor(v) !== me) {
+    const doing = v.phase === 'setup' ? 'placing pieces' : v.phase === 'roll' ? 'about to roll'
+      : v.phase === 'supply' ? 'on a supply run (build and bank trades only)' : 'taking their turn';
+    let html = waiting(`${esc(cur.name)} is ${doing}.`);
     if (v.trade && v.trade.from !== me) html += offerCard(v);
     return html + lastRoll(v);
   }
@@ -364,7 +379,7 @@ function panelHtml(v, pick, sel) {
     }).join('')}</div>`;
   }
 
-  if (v.phase === 'main') {
+  if (v.phase === 'main' || v.phase === 'supply') {
     if (ui.panel === 'trade') return tradePanel(v);
     const left = countPieces(v, me);
     const builds = ['conduit', 'outpost', 'colony'].map((item) => {
@@ -373,6 +388,15 @@ function panelHtml(v, pick, sel) {
         <span class="bname">${ITEM_NAMES[item]}</span><span class="bcost">${costIcons(COSTS[item])}</span>
         <span class="bwhy">${why || `${LIMITS[item] - left[item]} left`}</span></button>`;
     }).join('');
+    if (v.phase === 'supply') {
+      return `<p class="prompt">Supply run</p>
+        <p class="muted">${esc(v.players[v.current].name)} ended their turn. You may build and trade with the bank. No dice and no player trades.</p>
+        <div class="builds">${builds}</div>
+        <div class="row">
+          <button class="btn grow" data-do="openTrade">Bank trade</button>
+          <button class="btn primary grow" data-do="endTurn">Done</button>
+        </div>`;
+    }
     return `${lastRoll(v)}<div class="builds">${builds}</div>
       <div class="row">
         <button class="btn grow" data-do="openTrade">Trade</button>
@@ -418,11 +442,12 @@ function stepperGrid(bagName, maxFor) {
 function tradePanel(v) {
   const me = v.you;
   const hand = v.players[me].hand;
+  const bankOnly = v.phase === 'supply';
   const tabs = `<div class="tabs">
-    <button class="tab ${ui.tradeTab === 'bank' ? 'on' : ''}" data-do="tab" data-tab="bank">Bank</button>
-    <button class="tab ${ui.tradeTab === 'players' ? 'on' : ''}" data-do="tab" data-tab="players">Players</button>
-    <button class="tab back" data-do="closeTrade">Done</button></div>`;
-  if (ui.tradeTab === 'bank') {
+    <button class="tab ${ui.tradeTab === 'bank' || bankOnly ? 'on' : ''}" data-do="tab" data-tab="bank">Bank</button>
+    ${bankOnly ? '' : `<button class="tab ${ui.tradeTab === 'players' ? 'on' : ''}" data-do="tab" data-tab="players">Players</button>`}
+    <button class="tab back" data-do="closeTrade">Back</button></div>`;
+  if (ui.tradeTab === 'bank' || bankOnly) {
     const give = RESOURCES.map((r) => {
       const rate = tradeRate(v, me, r);
       return `<button class="pickres ${ui.bankGive === r ? 'on' : ''}" style="--rc:${RESOURCE_INFO[r].color};--ri:${RESOURCE_INFO[r].ink}" data-do="bankGive" data-res="${r}" ${hand[r] >= rate ? '' : 'disabled'}>
@@ -471,6 +496,8 @@ document.addEventListener('click', (ev) => {
   const d = el.dataset;
   switch (d.do) {
     case 'cancelJoin': { const c = client; client = null; attempt = null; c?.close(); ui.screen = 'join'; break; }
+    case 'rules': openRules(); return;
+    case 'closeRules': closeRules(); return;
     case 'start': send({ t: 'start' }); return;
     case 'leave': send({ t: 'leave' }); return;
     case 'newGame': send({ t: 'newGame' }); return;
@@ -521,6 +548,65 @@ onBoardPick(root, (kind, id) => {
   ui.selected = { key: pickKey(pick), id };
   preview({ kind, id, item: pick.item === 'raider' ? null : pick.item });
   render();
+});
+
+// ---------- how to play ----------
+// The rules sit in their own layer outside #app, so state updates from the TV redraw the
+// game underneath without resetting the page you are reading. Back (or Esc) closes it.
+
+let rulesEl = null;
+
+function rulesContext() {
+  const v = ui.view;
+  if (ui.screen === 'game' && v) return { players: v.players.map((p) => ({ name: p.name, color: p.color })), you: v.you, back: 'Back to game' };
+  if (ui.screen === 'lobby' && ui.lobby) return { players: ui.lobby.players.map((p) => ({ name: p.name, color: p.color })), you: ui.lobby.you, back: 'Back to lobby' };
+  return { players: [], you: null, back: 'Close' };
+}
+
+function openRules() {
+  if (!rulesEl) {
+    rulesEl = document.createElement('div');
+    rulesEl.className = 'rules-layer';
+    rulesEl.setAttribute('role', 'dialog');
+    rulesEl.setAttribute('aria-modal', 'true');
+    rulesEl.setAttribute('aria-label', 'How to play Hexfront');
+    document.body.appendChild(rulesEl);
+  }
+  rulesEl.innerHTML = rulesHtml(rulesContext());
+  rulesEl.hidden = false;
+  rulesEl.scrollTop = 0;
+  ui.rulesOpen = true;
+  document.body.classList.add('rules-open');
+  try { if (!window.history.state?.hexfrontRules) window.history.pushState({ hexfrontRules: true }, ''); } catch { /* ignore */ }
+  rulesEl.querySelector('[data-do="closeRules"]')?.focus();
+}
+
+function hideRules() {
+  if (rulesEl) rulesEl.hidden = true;
+  ui.rulesOpen = false;
+  document.body.classList.remove('rules-open');
+}
+
+function closeRules() {
+  let viaBack = false;
+  try { viaBack = !!window.history.state?.hexfrontRules; } catch { /* ignore */ }
+  if (viaBack) {
+    window.history.back(); // popstate hides it
+    setTimeout(() => { if (ui.rulesOpen) hideRules(); }, 400); // in case no popstate comes
+  } else {
+    hideRules();
+  }
+}
+
+window.addEventListener('popstate', () => { if (ui.rulesOpen) hideRules(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.rulesOpen) closeRules(); });
+
+// Jump links inside the rules scroll the layer, not the page.
+document.addEventListener('click', (ev) => {
+  const a = ev.target.closest && ev.target.closest('.rules-layer a[href^="#"]');
+  if (!a) return;
+  ev.preventDefault();
+  rulesEl.querySelector(a.getAttribute('href'))?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
 });
 
 // ---------- keep alive ----------

@@ -1,7 +1,8 @@
 // TV host: owns the game state, draws the board, and talks to the phones.
 import {
-  createGame, applyAction, publicView, victoryPoints, countPieces, longestConduit,
+  createGame, applyAction, publicView, victoryPoints, countPieces, longestConduit, actor,
   RESOURCES, RESOURCE_INFO, PLAYER_COLORS, PLAYER_COLOR_NAMES, COSTS, ITEM_NAMES, WIN_POINTS, LIMITS,
+  MIN_PLAYERS, MAX_PLAYERS, BIG_GAME, SUPPLY_OFFSET, LAYOUT_SIZES,
 } from './engine.js';
 import { renderBoard, esc } from './render.js';
 import { iconSvg } from './icons.js';
@@ -21,8 +22,10 @@ const app = {
   previews: {}, // pid -> { kind, id, item }
   status: { text: 'Starting…', ok: false },
   notice: null, // { text, at }: recent connection event, shown for a few seconds
+  supplyWaitMs: 15000, // how long a supply run waits for an offline phone before skipping it
 };
 let noticeTimer = null;
+let supplySkipTimer = null;
 
 // ---------- persistence ----------
 
@@ -100,7 +103,7 @@ function onMessage(conn, msg) {
     case 'join': return handleJoin(conn, msg);
     case 'start': {
       if (app.game) return;
-      if (app.seats.length < 2) return app.net.send(conn, { t: 'error', error: 'Need at least 2 players' });
+      if (app.seats.length < MIN_PLAYERS) return app.net.send(conn, { t: 'error', error: `Need at least ${MIN_PLAYERS} players` });
       startGame();
       return;
     }
@@ -121,6 +124,7 @@ function onMessage(conn, msg) {
       if (!res.ok) { app.net.send(conn, { t: 'error', error: res.error }); return; }
       actionSounds(before, app.game, pid, msg.action);
       delete app.previews[pid];
+      checkSupplyRun(before.phase !== 'supply');
       save(); broadcast(); render();
       return;
     }
@@ -161,8 +165,8 @@ function handleJoin(conn, msg) {
       app.net.send(conn, { t: 'denied', reason: 'A game is already running. To retake a seat, join with the same name as a disconnected player.' });
       return;
     }
-    if (app.seats.length >= 4) {
-      app.net.send(conn, { t: 'denied', reason: 'This room already has 4 players.' });
+    if (app.seats.length >= MAX_PLAYERS) {
+      app.net.send(conn, { t: 'denied', reason: `This room already has ${MAX_PLAYERS} players.` });
       return;
     }
     seat = { clientId, name, color: PLAYER_COLORS[app.seats.length], conn: null };
@@ -175,6 +179,7 @@ function handleJoin(conn, msg) {
   app.seats.forEach((s) => { if (s !== seat && s.conn === conn) s.conn = null; });
   seat.conn = conn;
   if (!app.game) seat.name = name;
+  if (app.game) checkSupplyRun();
   app.net.send(conn, { t: 'joined', seat: app.seats.indexOf(seat) });
   if (joinCue) cue(joinCue);
   save(); broadcast(); render();
@@ -185,7 +190,33 @@ function onLeave(conn) {
   if (i < 0) return;
   app.seats[i].conn = null;
   delete app.previews[i];
+  checkSupplyRun();
   broadcast(); render();
+}
+
+// A supply run is optional, so one owed to a player whose phone is offline must not
+// stall the table: the TV skips it after a short wait, and at once if they were already gone.
+function checkSupplyRun(wasOffline = false) {
+  const g = app.game;
+  const pid = g && g.phase === 'supply' ? g.supply.pid : null;
+  const offline = pid !== null && !app.seats[pid]?.conn;
+  if (!offline) {
+    clearTimeout(supplySkipTimer);
+    supplySkipTimer = null;
+    return;
+  }
+  if (supplySkipTimer) return;
+  const skip = () => {
+    supplySkipTimer = null;
+    const now = app.game;
+    if (!now || now.phase !== 'supply' || now.supply.pid !== pid || app.seats[pid]?.conn) return;
+    now.log.push({ seq: ++now.seq, text: `${now.players[pid].name} is offline, so their supply run was skipped` });
+    applyAction(now, pid, { type: 'endTurn' });
+    if (now.log.length > 60) now.log.splice(0, now.log.length - 60);
+    cue('turn');
+    save(); broadcast(); render();
+  };
+  supplySkipTimer = setTimeout(skip, wasOffline ? 0 : app.supplyWaitMs);
 }
 
 function startGame() {
@@ -248,7 +279,8 @@ function renderStatus() {
 
 function renderLobby() {
   const url = controllerUrl();
-  const slots = [0, 1, 2, 3].map((i) => {
+  const big = app.seats.length >= BIG_GAME;
+  const slots = Array.from({ length: MAX_PLAYERS }, (_, i) => i).map((i) => {
     const s = app.seats[i];
     if (!s) return `<li class="slot empty"><span class="swatch"></span><span>Open seat</span></li>`;
     return `<li class="slot" style="--pc:${s.color}"><span class="swatch"></span><span class="pname">${esc(s.name)}</span>
@@ -273,16 +305,20 @@ function renderLobby() {
         </div>
       </section>
       <section class="card seats">
-        <h2>Players ${app.seats.length}/4</h2>
+        <h2>Players ${app.seats.length}/${MAX_PLAYERS}</h2>
         <ul class="slots">${slots}</ul>
-        <button id="startBtn" class="tv-btn primary" ${app.seats.length >= 2 ? '' : 'disabled'}>Start game</button>
-        <p class="hint">2 to 4 players. Anyone can also tap Start on their phone.</p>
+        <button id="startBtn" class="tv-btn primary" ${app.seats.length >= MIN_PLAYERS ? '' : 'disabled'}>Start game</button>
+        <p class="hint">${big
+    ? `${app.seats.length} players: the belt grows to ${LAYOUT_SIZES.large.tiles} tiles and every turn ends with a supply run.`
+    : `${MIN_PLAYERS} to ${MAX_PLAYERS} players. With ${BIG_GAME} or more the belt is bigger.`} Anyone can also tap Start on their phone.</p>
       </section>
     </div>
     <section class="card rules">
       <h3>How to win</h3>
       <p>First to <b>${WIN_POINTS} points</b>. Outposts score 1, colonies 2, and the longest conduit network (5+) scores 2.
       Dice rolls pay every outpost touching a tile with that number. A roll of 7 sends the raiders: big hands lose half, and the roller moves the raiders to block a tile and steal a card.</p>
+      <p>With ${BIG_GAME} or ${MAX_PLAYERS} players the belt grows to ${LAYOUT_SIZES.large.tiles} tiles with ${LAYOUT_SIZES.large.beacons} beacons, and after each turn the player ${SUPPLY_OFFSET} seats on gets a <b>supply run</b>: build and trade with the bank, but no dice and no player trades.
+      Tap <b>?</b> on a phone for the full rules.</p>
       <div class="costs">
         <span>${ITEM_NAMES.conduit} ${costHtml(COSTS.conduit)}</span>
         <span>${ITEM_NAMES.outpost} ${costHtml(COSTS.outpost)}</span>
@@ -296,7 +332,7 @@ function renderLobby() {
     </footer>
   </div>`;
   renderStatus();
-  document.getElementById('startBtn').onclick = () => { if (app.seats.length >= 2) startGame(); };
+  document.getElementById('startBtn').onclick = () => { if (app.seats.length >= MIN_PLAYERS) startGame(); };
   document.getElementById('fsBtn').onclick = goFullscreen;
   document.getElementById('newRoomBtn').onclick = () => {
     app.net?.close();
@@ -319,6 +355,7 @@ function phaseText(g) {
     }
     case 'moveRaider': return `${name}: move the raiders`;
     case 'steal': return `${name}: pick who to raid`;
+    case 'supply': return `${esc(g.players[g.supply.pid].name)}: supply run, build or bank trade`;
     default: return '';
   }
 }
@@ -339,17 +376,20 @@ function gainsHtml(g) {
 }
 
 function playersHtml(g) {
+  const many = g.players.length > 4;
   return g.players.map((p) => {
     const c = countPieces(g, p.id);
     const cards = RESOURCES.reduce((s, r) => s + p.hand[r], 0);
-    const isCur = p.id === g.current && g.phase !== 'gameover';
+    const isCur = p.id === actor(g) && g.phase !== 'gameover';
     const online = !!app.seats[p.id]?.conn;
+    const tag = g.phase === 'supply' && p.id === g.current ? ' <span class="badge turn-done">turn done</span>'
+      : g.phase === 'supply' && p.id === g.supply.pid ? ' <span class="badge supply">supply run</span>' : '';
     return `<li class="prow ${isCur ? 'current' : ''}" style="--pc:${p.color}">
       <span class="swatch"></span>
-      <span class="pname">${esc(p.name)}${online ? '' : ' <span class="badge">offline</span>'}</span>
+      <span class="pname">${esc(p.name)}${online ? '' : ' <span class="badge">offline</span>'}${tag}</span>
       <span class="vp">${victoryPoints(g, p.id)}</span>
-      <span class="pstats">${cards} cards · net ${longestConduit(g, p.id)}${g.longest.holder === p.id ? ' <b class="longest">LONGEST</b>' : ''}
-        · ${LIMITS.outpost - c.outpost}/${LIMITS.colony - c.colony}/${LIMITS.conduit - c.conduit} left</span>
+      <span class="pstats">${cards} cards · net ${longestConduit(g, p.id)}${g.longest.holder === p.id ? ' <b class="longest">LONGEST</b>' : ''}${many ? ''
+        : ` · ${LIMITS.outpost - c.outpost}/${LIMITS.colony - c.colony}/${LIMITS.conduit - c.conduit} left`}</span>
     </li>`;
   }).join('');
 }
@@ -384,12 +424,13 @@ function renderBoardOnly() {
 
 function renderGame() {
   const g = app.game;
-  const cur = g.players[g.current];
+  const cur = g.players[actor(g)];
   const url = controllerUrl();
   const over = g.phase === 'gameover';
-  const log = g.log.slice(-7).reverse().map((l) => `<li>${esc(l.text)}</li>`).join('');
+  const many = g.players.length > 4;
+  const log = g.log.slice(many ? -4 : -7).reverse().map((l) => `<li>${esc(l.text)}</li>`).join('');
   root.innerHTML = `
-  <div class="tv game">
+  <div class="tv game${many ? ' many' : ''}">
     <main class="board-area">
       <div id="board" class="board">${boardSvg(g)}</div>
       <div class="legend">
@@ -402,7 +443,7 @@ function renderGame() {
     </main>
     <aside class="side">
       <div class="turn-banner" style="--pc:${cur.color}">
-        <div class="turn-label">${g.phase === 'setup' ? 'Setup' : `Turn ${g.turn}`}</div>
+        <div class="turn-label">${g.phase === 'setup' ? 'Setup' : g.phase === 'supply' ? `Turn ${g.turn} · supply run` : `Turn ${g.turn}`}</div>
         <div class="turn-text">${phaseText(g)}</div>
       </div>
       <div class="roll-area">${diceHtml(g)}<div class="gains">${gainsHtml(g)}</div></div>
@@ -484,7 +525,7 @@ function cue(name, arg) {
 const handTotal = (hand) => RESOURCES.reduce((n, r) => n + (hand[r] || 0), 0);
 
 function soundSnapshot(g, pid) {
-  return { current: g.current, holder: g.longest.holder, hand: handTotal(g.players[pid].hand) };
+  return { current: g.current, phase: g.phase, holder: g.longest.holder, hand: handTotal(g.players[pid].hand) };
 }
 
 // Effects for an action the engine accepted, worked out from the action and the new state.
@@ -532,7 +573,7 @@ function actionSounds(before, g, pid, action) {
       cue('longest', { delay: lag });
       lag += 0.7;
     }
-    if (g.current !== before.current) cue('turn', { delay: lag });
+    if (g.current !== before.current || (g.phase === 'supply' && before.phase !== 'supply')) cue('turn', { delay: lag });
   } catch { /* a sound must never break the game */ }
 }
 

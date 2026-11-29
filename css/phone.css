@@ -147,3 +147,49 @@ input[name="room"] { text-transform: uppercase; letter-spacing: 0.2em; font-weig
 .pickres .ico { width: 28px; height: 28px; }
 .sval .ico { width: 20px; height: 20px; }
 .ri .ico { width: 0.9em; height: 0.9em; }
+
+/* ---------- how to play ---------- */
+.help-btn {
+  font: inherit; font-weight: 900; font-size: 1.05rem;
+  width: 34px; height: 34px; flex: none; border-radius: 50%;
+  border: 2px solid var(--line); background: #2a2a48; color: var(--text);
+}
+.rules-layer {
+  position: fixed; inset: 0; z-index: 50; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  background: var(--bg); overscroll-behavior: contain;
+}
+.rules-layer[hidden] { display: none; }
+body.rules-open { overflow: hidden; }
+.rules-sheet {
+  max-width: 40rem; margin: 0 auto;
+  padding: max(10px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  line-height: 1.5;
+}
+.rules-top {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px;
+  padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line);
+}
+.rules-top h1 { margin: 0; font-size: 1.35rem; flex: 1; }
+.rules-top .btn { min-height: 44px; padding: 8px 14px; }
+.rules-toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 4px; }
+.rules-toc a {
+  color: var(--text); text-decoration: none; font-size: 0.9rem; font-weight: 600;
+  padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
+}
+.rules-toc a.hot { border-color: var(--accent); color: var(--accent); }
+.rules-sheet section { scroll-margin-top: 64px; padding: 4px 0 8px; border-bottom: 1px solid var(--line); }
+.rules-sheet section.hot { border-left: 4px solid var(--accent); padding-left: 10px; }
+.rules-sheet h2 { font-size: 1.15rem; margin: 14px 0 6px; color: var(--accent); }
+.rules-sheet p { margin: 6px 0; }
+.rules-sheet ul, .rules-sheet ol { margin: 6px 0; padding-left: 1.2em; display: grid; gap: 6px; }
+.rule-costs { display: grid; gap: 8px; margin: 8px 0; }
+.rule-costs div {
+  display: grid; grid-template-columns: 5.5rem 1fr; grid-template-rows: auto auto; align-items: center; column-gap: 8px;
+  background: var(--panel); border-radius: 12px; padding: 8px 10px;
+}
+.rule-costs b { grid-row: span 2; }
+.rule-costs span { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.rule-costs small { color: var(--muted); }
+.you-note { background: var(--panel); border-radius: 12px; padding: 8px 10px; }
+.you-note .dot { width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; }
+.rules-close { width: 100%; margin-top: 18px; }

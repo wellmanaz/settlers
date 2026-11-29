@@ -24,27 +24,50 @@ export const LIMITS = { conduit: 15, outpost: 5, colony: 4 };
 export const WIN_POINTS = 10;
 export const LONGEST_MIN = 5;
 export const DISCARD_OVER = 7;
-export const PLAYER_COLORS = ['#22d3ee', '#f472b6', '#a3e635', '#fbbf24'];
-export const PLAYER_COLOR_NAMES = ['Cyan', 'Magenta', 'Lime', 'Amber'];
+export const PLAYER_COLORS = ['#22d3ee', '#f472b6', '#a3e635', '#fbbf24', '#f1f5f9', '#3b82f6'];
+export const PLAYER_COLOR_NAMES = ['Cyan', 'Magenta', 'Lime', 'Amber', 'Pearl', 'Blue'];
+export const MIN_PLAYERS = 2;
+export const MAX_PLAYERS = 6;
+// From this many players the belt is bigger and every turn is followed by a supply run.
+export const BIG_GAME = 5;
+// The supply run goes to the player this many seats after the one whose turn it was.
+export const SUPPLY_OFFSET = 3;
+// A supply run is skipped for a player holding fewer cards than the cheapest build or bank trade.
+export const SUPPLY_MIN_CARDS = 2;
 
-// Board shape: an oval of 4-5-6-5-4 tiles (24 tiles), pointy-top hexes in axial coords.
-const ROWS = [
-  { r: -2, q0: 0, len: 4 },
-  { r: -1, q0: -1, len: 5 },
-  { r: 0, q0: -2, len: 6 },
-  { r: 1, q0: -2, len: 5 },
-  { r: 2, q0: -2, len: 4 },
-];
-const TILE_SET = [
-  ...Array(5).fill('ice'),
-  ...Array(5).fill('carbon'),
-  ...Array(4).fill('metal'),
-  ...Array(4).fill('crystal'),
-  ...Array(5).fill('biomass'),
-  'void',
-];
-const NUMBER_SET = [2, 3, 3, 4, 4, 5, 5, 5, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 12];
-const BEACON_SET = ['any', 'any', 'ice', 'carbon', 'metal', 'crystal', 'biomass'];
+// Board shapes: ovals of pointy-top hexes in axial coords.
+//   standard (2-4 players): rows of 4-5-6-5-4 tiles (24)
+//   large (5-6 players):    rows of 5-6-7-6-5 tiles (29)
+const LAYOUTS = {
+  standard: {
+    rows: [
+      { r: -2, q0: 0, len: 4 },
+      { r: -1, q0: -1, len: 5 },
+      { r: 0, q0: -2, len: 6 },
+      { r: 1, q0: -2, len: 5 },
+      { r: 2, q0: -2, len: 4 },
+    ],
+    tiles: { ice: 5, carbon: 5, metal: 4, crystal: 4, biomass: 5, void: 1 },
+    numbers: [2, 3, 3, 4, 4, 5, 5, 5, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 12],
+    beacons: ['any', 'any', 'ice', 'carbon', 'metal', 'crystal', 'biomass'],
+  },
+  large: {
+    rows: [
+      { r: -2, q0: -1, len: 5 },
+      { r: -1, q0: -2, len: 6 },
+      { r: 0, q0: -3, len: 7 },
+      { r: 1, q0: -3, len: 6 },
+      { r: 2, q0: -3, len: 5 },
+    ],
+    tiles: { ice: 6, carbon: 6, metal: 5, crystal: 5, biomass: 6, void: 1 },
+    numbers: [2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 11, 12, 12],
+    beacons: ['any', 'any', 'any', 'any', 'ice', 'carbon', 'metal', 'crystal', 'biomass'],
+  },
+};
+export const layoutFor = (playerCount) => (playerCount >= BIG_GAME ? 'large' : 'standard');
+export const LAYOUT_SIZES = Object.fromEntries(Object.entries(LAYOUTS).map(([k, l]) => [k, {
+  tiles: l.rows.reduce((n, r) => n + r.len, 0), beacons: l.beacons.length,
+}]));
 const SQ3 = Math.sqrt(3);
 
 // ---------- random numbers (seeded, stored in state so saves replay the same) ----------
@@ -69,9 +92,10 @@ const round3 = (n) => Math.round(n * 1000) / 1000;
 
 // ---------- board ----------
 
-export function generateBoard(state) {
+export function generateBoard(state, layout = 'standard') {
+  const shape = LAYOUTS[layout] || LAYOUTS.standard;
   const hexes = [];
-  for (const row of ROWS) {
+  for (const row of shape.rows) {
     for (let i = 0; i < row.len; i++) {
       const q = row.q0 + i;
       hexes.push({ id: hexes.length, q, r: row.r, x: round3(SQ3 * (q + row.r / 2)), y: round3(1.5 * row.r) });
@@ -84,13 +108,14 @@ export function generateBoard(state) {
   }
 
   // Resources.
-  const tiles = shuffle(state, TILE_SET);
+  const tileSet = Object.entries(shape.tiles).flatMap(([res, n]) => Array(n).fill(res));
+  const tiles = shuffle(state, tileSet);
   hexes.forEach((h, i) => { h.res = tiles[i]; h.num = null; });
 
   // Numbers: no two 6/8 tiles side by side.
   const producing = hexes.filter((h) => h.res !== 'void');
   for (let attempt = 0; attempt < 2000; attempt++) {
-    const nums = shuffle(state, NUMBER_SET);
+    const nums = shuffle(state, shape.numbers);
     producing.forEach((h, i) => { h.num = nums[i]; });
     const hot = (h) => h.num === 6 || h.num === 8;
     const clash = producing.some((h) => hot(h) && h.neighbors.some((n) => hot(hexes[n])));
@@ -148,7 +173,7 @@ export function generateBoard(state) {
     .map((e) => ({ e, ang: Math.atan2(mid(e).y - cy, mid(e).x - cx) }))
     .sort((a, b) => a.ang - b.ang)
     .map((o) => o.e.id);
-  const kinds = shuffle(state, BEACON_SET);
+  const kinds = shuffle(state, shape.beacons);
   const step = rim.length / kinds.length;
   const offset = Math.floor(random(state) * step);
   const beacons = kinds.map((kind, i) => ({
@@ -157,7 +182,7 @@ export function generateBoard(state) {
     rate: kind === 'any' ? 3 : 2,
   }));
 
-  return { hexes, vertices, edges, beacons };
+  return { layout: shape === LAYOUTS.large ? 'large' : 'standard', hexes, vertices, edges, beacons };
 }
 
 // ---------- helpers ----------
@@ -258,9 +283,25 @@ export function legalRaiderHexes(state) {
   return state.board.hexes.filter((h) => h.id !== state.raider).map((h) => h.id);
 }
 
+// Who may act right now: the supply-run player during a supply run, otherwise the turn player.
+export function actor(state) {
+  return state.phase === 'supply' && state.supply ? state.supply.pid : state.current;
+}
+
+// May this player build and trade with the bank right now?
+export function canBuildNow(state, pid) {
+  return (state.phase === 'main' || state.phase === 'supply') && actor(state) === pid;
+}
+
+// The player who gets the supply run after `pid`'s turn, or null in a 2-4 player game.
+export function supplyPlayerAfter(state, pid) {
+  const n = state.players.length;
+  return n >= BIG_GAME ? (pid + SUPPLY_OFFSET) % n : null;
+}
+
 // Why a build is not possible right now, or null if it is.
 export function buildBlocker(state, pid, item) {
-  if (state.phase !== 'main' || state.current !== pid) return 'Not now';
+  if (!canBuildNow(state, pid)) return 'Not now';
   if (!canAfford(state.players[pid].hand, COSTS[item])) return 'Need resources';
   const c = countPieces(state, pid);
   if (c[item] >= LIMITS[item]) return 'None left';
@@ -311,8 +352,8 @@ function updateLongest(state) {
 // ---------- game creation ----------
 
 export function createGame({ players, seed = Date.now() }) {
-  if (!Array.isArray(players) || players.length < 2 || players.length > 4) {
-    throw new Error('Hexfront needs 2 to 4 players');
+  if (!Array.isArray(players) || players.length < MIN_PLAYERS || players.length > MAX_PLAYERS) {
+    throw new Error(`Hexfront needs ${MIN_PLAYERS} to ${MAX_PLAYERS} players`);
   }
   const state = {
     schema: 1,
@@ -322,7 +363,7 @@ export function createGame({ players, seed = Date.now() }) {
     turn: 0,
     log: [],
   };
-  state.board = generateBoard(state);
+  state.board = generateBoard(state, layoutFor(players.length));
   state.players = players.map((p, i) => ({
     id: i,
     name: String(p.name || `Player ${i + 1}`).slice(0, 16),
@@ -344,6 +385,7 @@ export function createGame({ players, seed = Date.now() }) {
   state.discards = {};
   state.stealFrom = [];
   state.trade = null;
+  state.supply = null; // { pid } during a supply run (5-6 players)
   state.longest = { holder: null, length: 0 };
   state.winner = null;
   log(state, `${state.players[first].name} places first`);
@@ -374,7 +416,7 @@ export function applyAction(state, pid, action) {
 const HANDLERS = {
   build(state, pid, { item, at }) {
     if (!COSTS[item]) return fail('Unknown item');
-    if (state.current !== pid) return fail('Not your turn');
+    if (actor(state) !== pid) return fail('Not your turn');
     if (!Number.isInteger(at)) return fail('Pick a spot');
     const name = state.players[pid].name;
 
@@ -415,7 +457,7 @@ const HANDLERS = {
       return ok();
     }
 
-    if (state.phase !== 'main') return fail('Roll first');
+    if (state.phase !== 'main' && state.phase !== 'supply') return fail('Roll first');
     const blocker = buildBlocker(state, pid, item);
     if (blocker) return fail(blocker);
     if (item === 'outpost' && !canPlaceOutpost(state, pid, at)) return fail('Outpost must sit on your conduit, 2 steps from any building');
@@ -512,7 +554,7 @@ const HANDLERS = {
   },
 
   bankTrade(state, pid, { give, get }) {
-    if (state.phase !== 'main' || state.current !== pid) return fail('Trade on your turn after rolling');
+    if (!canBuildNow(state, pid)) return fail('Trade on your turn after rolling');
     if (!RESOURCES.includes(give) || !RESOURCES.includes(get) || give === get) return fail('Pick two different resources');
     const rate = tradeRate(state, pid, give);
     const hand = state.players[pid].hand;
@@ -562,18 +604,39 @@ const HANDLERS = {
     return ok();
   },
 
+  // Ends the turn player's turn, or the supply run that follows it in a 5-6 player game.
   endTurn(state, pid) {
+    if (state.phase === 'supply') {
+      if (actor(state) !== pid) return fail('Not now');
+      nextTurn(state);
+      return ok();
+    }
     if (state.phase !== 'main' || state.current !== pid) return fail('Not now');
     state.trade = null;
-    state.current = (state.current + 1) % state.players.length;
-    state.phase = 'roll';
-    state.dice = null;
-    state.production = null;
-    state.turn++;
-    log(state, `${state.players[state.current].name}'s turn`);
+    const sp = supplyPlayerAfter(state, pid);
+    if (sp === null) {
+      nextTurn(state);
+    } else if (handTotal(state.players[sp].hand) < SUPPLY_MIN_CARDS) {
+      log(state, `${state.players[sp].name} has too few cards for a supply run`);
+      nextTurn(state);
+    } else {
+      state.phase = 'supply';
+      state.supply = { pid: sp };
+      log(state, `${state.players[sp].name}'s supply run`);
+    }
     return ok();
   },
 };
+
+function nextTurn(state) {
+  state.supply = null;
+  state.current = (state.current + 1) % state.players.length;
+  state.phase = 'roll';
+  state.dice = null;
+  state.production = null;
+  state.turn++;
+  log(state, `${state.players[state.current].name}'s turn`);
+}
 
 function stealFrom(state, pid, victim) {
   const hand = state.players[victim].hand;

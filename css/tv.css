@@ -117,16 +117,16 @@ body {
 .tagline { margin: 0.5vh 0 0; color: var(--muted); font-size: 1.4rem; }
 .lobby-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 2.5vw; min-height: 0; }
 .join-card { display: flex; gap: 2.5vw; align-items: center; }
-.qr { width: 38vh; height: 38vh; flex: none; background: #fff; border-radius: 1.5vh; padding: 1vh; }
+.qr { width: 34vh; height: 34vh; flex: none; background: #fff; border-radius: 1.5vh; padding: 1vh; }
 .qr svg { width: 100%; height: 100%; display: block; }
 .join-text .label { color: var(--muted); font-size: 1.2rem; }
 .join-text .url { font-size: 1.15rem; font-weight: 600; margin: 0.6vh 0 2vh; word-break: break-all; color: #cfe8ff; }
 .room-code { font-size: 5.5rem; font-weight: 900; letter-spacing: 0.18em; color: var(--accent); line-height: 1.1; }
 .seats h2 { margin: 0 0 1.5vh; font-size: 1.6rem; }
-.slots { list-style: none; margin: 0 0 2.5vh; padding: 0; display: grid; gap: 1.2vh; }
+.slots { list-style: none; margin: 0 0 2vh; padding: 0; display: grid; gap: 0.8vh; }
 .slot {
   display: flex; align-items: center; gap: 1vw;
-  font-size: 1.5rem; padding: 1.2vh 1.2vw; border-radius: 1.2vh;
+  font-size: 1.3rem; padding: 0.8vh 1.2vw; border-radius: 1.2vh;
   background: #ffffff0d; border-left: 0.8vh solid var(--pc, #555);
 }
 .slot.empty { color: var(--muted); border-left-color: #333; }
@@ -228,3 +228,19 @@ body {
 .sound-btn[data-mode="off"] { opacity: 0.7; }
 .side-tools { margin-top: 0.8vh; }
 .winner .row { display: flex; gap: 2vw; justify-content: center; align-items: center; }
+
+/* ---------- 5 and 6 players ---------- */
+.badge.supply { background: var(--accent); color: #1a1400; font-weight: 800; }
+.badge.turn-done { background: #ffffff22; color: var(--muted); }
+.game.many .players { grid-template-columns: 1fr 1fr; gap: 0.8vh 0.6vw; }
+.game.many .prow { padding: 0.7vh 0.6vw; column-gap: 0.5vw; }
+.game.many .prow .swatch { width: 1.5rem; height: 1.5rem; }
+.game.many .prow .pname { font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.game.many .prow .vp { font-size: 1.9rem; min-width: 2ch; }
+.game.many .prow .pstats { font-size: 0.72rem; }
+.game.many .prow .badge { font-size: 0.6rem; }
+.game.many .turn-text { font-size: 1.4rem; }
+.game.many .roll-area { min-height: 8vh; padding: 1vh 1vw; }
+.game.many .die { width: 5.5vh; height: 5.5vh; font-size: 1.7rem; }
+.game.many .mini-qr { width: 9vh; height: 9vh; }
+.game.many .board-svg { max-height: 88vh; }
