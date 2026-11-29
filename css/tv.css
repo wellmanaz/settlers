@@ -213,3 +213,18 @@ body {
 .qr-missing { color: #000; padding: 2vh; }
 .ico { width: 1em; height: 1em; display: block; }
 .res .ico { width: 0.95em; height: 0.95em; }
+
+/* ---------- sound ---------- */
+.sound-chip {
+  position: fixed; top: 3vh; left: 3.5vw; z-index: 30;
+  font-size: 0.95rem; padding: 0.8vh 1.2vw; border-radius: 2vh;
+  background: rgba(22, 22, 42, 0.92); border: 1px solid var(--line); color: var(--text);
+  box-shadow: 0 0 2vh #6e5bff55; cursor: pointer;
+  animation: chip-glow 2.4s ease-in-out infinite;
+}
+.sound-chip[hidden] { display: none; }
+@keyframes chip-glow { 50% { box-shadow: 0 0 3.5vh #6e5bffaa; } }
+.sound-btn { white-space: nowrap; }
+.sound-btn[data-mode="off"] { opacity: 0.7; }
+.side-tools { margin-top: 0.8vh; }
+.winner .row { display: flex; gap: 2vw; justify-content: center; align-items: center; }

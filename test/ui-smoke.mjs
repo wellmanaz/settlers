@@ -123,6 +123,21 @@ async function main() {
   const tvStatus = await until(() => host.run(`const t = d.querySelector('[data-status]')?.textContent || ''; return /Online|Local test mode/.test(t) && t`), 'TV online status');
   console.log(`TV lobby up, room ${room}, status "${tvStatus}"`);
 
+  // Sound control: a button in the lobby footer that cycles and persists, and M to mute.
+  // jsdom has no Web Audio, so this checks the control, not the audio itself.
+  const soundBtn = `d.querySelector('.footer [data-sound-toggle]')?.textContent`;
+  const soundCycle = await host.run(`
+    const label = () => ${soundBtn};
+    const seen = [label()];
+    for (let i = 0; i < 3; i++) { tap(d.querySelector('[data-sound-toggle]')); seen.push(label() + '|' + w.localStorage.getItem('hexfront:sound')); }
+    const key = () => d.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'm', bubbles: true }));
+    key(); seen.push(label());
+    key(); seen.push(label());
+    return { seen, chipHidden: d.querySelector('[data-sound-chip]')?.hidden };`);
+  assert.deepEqual(soundCycle.seen, ['Sound: On', 'Sound: Effects only|effects', 'Sound: Off|off', 'Sound: On|on', 'Sound: Off', 'Sound: On']);
+  assert.equal(soundCycle.chipHidden, true, 'no "press to turn on sound" chip without Web Audio');
+  console.log(`Sound button cycles: ${soundCycle.seen.slice(0, 4).map((x) => x.split('|')[0]).join(' -> ')}; M mutes and unmutes`);
+
   if (RELAY) {
     // A wrong room code: the phone shows what it is doing, then a clear error instead of hanging.
     const lost = spawn('play.html', `?room=WRONG&${NETQ}`);
@@ -152,6 +167,7 @@ async function main() {
   const tvSlots = await host.run(`return [...d.querySelectorAll('.slot .pname')].map(e => e.textContent)`);
   assert.deepEqual(tvSlots, names);
   console.log('3 phones joined:', tvSlots.join(', '));
+  assert.equal(await host.run(`return hf.cues.join`), 3, 'a join sound per new player');
 
   await phones[1].run(`tap(d.querySelector('[data-do="start"]'))`);
   await until(() => host.run('return !!hf.app.game'), 'game start');
@@ -162,6 +178,13 @@ async function main() {
   const privacy = await phones[0].run(`const v = hf.ui.view; return { mine: !!v.players[v.you].hand, others: v.players.filter(p => p.id !== v.you).every(p => !p.hand), rng: 'rng' in v }`);
   assert.deepEqual(privacy, { mine: true, others: true, rng: false }, 'phones only see their own hand');
   console.log('Game started, TV shows 24 tiles and 3 players');
+  const gameSound = await host.run(`
+    const label = () => d.querySelector('.side [data-sound-toggle]')?.textContent;
+    const first = label();
+    tap(d.querySelector('.side [data-sound-toggle]'));
+    return { first, next: label(), start: hf.cues.start };`);
+  assert.deepEqual(gameSound, { first: 'Sound: On', next: 'Sound: Effects only', start: 1 });
+  console.log('Game screen has the sound button (now "Effects only", kept across the TV reload below)');
 
   const hostGame = () => host.run(`const g = hf.app.game; return g && { phase: g.phase, current: g.current, version: g.version,
     discards: g.discards, winner: g.winner, turn: g.turn, trade: g.trade, players: g.players.map(p => p.hand) }`);
@@ -220,7 +243,7 @@ async function main() {
     }
     if (!resumed && g.turn === 6 && g.phase === 'roll') {
       resumed = true;
-      const saved = await host.run(`return { 'hexfront:host': w.localStorage.getItem('hexfront:host') }`);
+      const saved = await host.run(`return { 'hexfront:host': w.localStorage.getItem('hexfront:host'), 'hexfront:sound': w.localStorage.getItem('hexfront:sound') }`);
       await host.worker.terminate();
       host = spawn('index.html', `?${NETQ}`, saved);
       await host.ready;
@@ -228,6 +251,8 @@ async function main() {
       await host.run(`tap(d.getElementById('resumeBtn'))`);
       await until(() => host.run(`return !!hf.app.game && hf.app.room === ${JSON.stringify(room)}`), 'resumed game');
       await until(() => host.run(`return hf.app.seats.every(s => s.conn !== null)`), 'phones rejoined after TV reload');
+      assert.equal(await host.run(`return d.querySelector('.side [data-sound-toggle]')?.textContent`), 'Sound: Effects only', 'sound setting survives a reload');
+      await host.run(`tap(d.querySelector('.side [data-sound-toggle]')); tap(d.querySelector('.side [data-sound-toggle]'))`);
       console.log('Turn 6: TV reloaded, resumed the saved game, phones rejoined');
       continue;
     }
@@ -281,6 +306,8 @@ async function main() {
         assert.equal(after.trade, null);
         assert.equal(after.players[other][give], hands[other][give] + 1);
         tradedBetweenPlayers = true;
+        const tradeCues = await host.run(`return [hf.cues.offer, hf.cues.accept]`);
+        assert.deepEqual(tradeCues, [1, 1], 'offer and accept sounds');
         await synced(ph);
         await ph.run(`tap(d.querySelector('[data-do="closeTrade"]'))`);
         console.log(`Turn ${g.turn}: ${names[me]} traded 1 ${give} for 1 ${want} with ${names[other]} via phones`);
@@ -324,6 +351,13 @@ async function main() {
   assert.ok(reconnected && resumed, 'reconnect and resume paths ran');
   const overlay = await host.run(`return d.querySelector('.winner h1')?.textContent`);
   assert.match(overlay, /wins!/);
+  const endSound = await host.run(`return { btn: d.querySelector('.winner [data-sound-toggle]')?.textContent, cues: hf.cues }`);
+  assert.equal(endSound.btn, 'Sound: On', 'game-over overlay has the sound button too');
+  const c = endSound.cues;
+  assert.equal(c.gameover, 1, 'one fanfare');
+  assert.ok(c.roll > 0 && c.turn > 0 && (c.production || 0) + (c.raid || 0) === c.roll, 'roll, payout or raid, and turn cues');
+  assert.ok((c.conduit || 0) + (c.outpost || 0) + (c.colony || 0) > 0, 'build cues');
+  console.log('Sound cues since the TV reload:', Object.entries(c).map(([k, v]) => `${k} ${v}`).join(', '));
   for (const ph of phones) await synced(ph);
   const phoneEnd = await phones[end.winner].run(`return d.querySelector('.panel .big')?.textContent`);
   assert.equal(phoneEnd, 'You win!');

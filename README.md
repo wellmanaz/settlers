@@ -34,6 +34,15 @@ Add these to the TV's address; the QR code passes them on to the phones.
 - `?net=peer` uses only direct links (no relay).
 - `?relay=wss://your-broker/mqtt` uses one MQTT-over-WebSocket broker of your own instead of the public ones.
 
+## Sound
+
+The TV plays a slow, original space-frontier music loop (about two minutes, D minor: soft pads, a glassy arpeggio, a light pulse bass, sparse drums and sonar pings, with the tune in only two of its five sections) and short effects for the game: dice rattling and landing, resources paying out (brighter for bigger payouts), the raid alarm on a 7, raiders moving in, a steal, cards dumped, distinct sounds for conduits, outposts and colonies (setup too), bank trades, trade offers, accepts and declines, the next player's turn, Longest network changing hands, players joining and the game starting, and a fanfare for the winner while the music dips. Phones stay silent.
+
+Everything is synthesised in the browser with the Web Audio API (`js/sound.js`); there are no audio files and nothing is downloaded.
+
+- **The Sound button** (lobby footer, game side panel and the winner screen) cycles **On → Effects only → Off**. Point at it with the Xbox controller and press A. The TV remembers the choice. On a keyboard, **M** mutes and unmutes.
+- **Press once to enable:** browsers only allow sound after an input on the page itself, and phones don't count. Until then the TV shows a small "Press A on the TV (or click) to turn on sound" note in the corner; one press or click anywhere on the TV page starts the sound.
+
 ## Rules
 
 | Piece | Cost | Points |
@@ -59,6 +68,7 @@ play.html      phone controller: your hand, a mini map to tap spots, action butt
 js/engine.js   all rules, pure functions over a JSON state (shared by TV, phones and tests)
 js/render.js   SVG board renderer (shared by TV and phones)
 js/icons.js    resource icons as SVG paths (no emoji or symbol fonts needed)
+js/sound.js    music and sound effects, synthesised with Web Audio (TV only)
 js/net.js      transport: direct WebRTC link (PeerJS) with an MQTT relay fallback, or BroadcastChannel for local testing
 js/host.js, js/phone.js   the two apps
 vendor/        PeerJS 1.5.5, MQTT.js 5.16.1 and qrcode-generator 1.4.4 (all MIT), served locally
@@ -73,7 +83,7 @@ vendor/        PeerJS 1.5.5, MQTT.js 5.16.1 and qrcode-generator 1.4.4 (all MIT)
 ## Tests
 
 ```
-npm test             # rules engine, 17 tests, no install needed (Node 18+)
+npm test             # rules engine and sound code, 21 tests, no install needed (Node 18+)
 npm install
 npm run test:ui        # whole-app smoke test, see below
 npm run test:ui:relay  # the same, with the pages linked through a local MQTT broker
@@ -82,10 +92,12 @@ npm run test:net       # connection code against real WebRTC and local servers
 
 `test:ui` runs the real TV page and three phone pages, each in its own worker thread with a simulated DOM (jsdom), connected by the local transport. It drives the phones only through their buttons and map taps, plays a full game to a winner, and covers a player trade, a phone dropping and retaking its seat, and the TV reloading and resuming. `test:ui:relay` runs the same game over the relay code, plus a phone with a wrong room code that must show an error.
 
+`npm test` also runs the sound code against a strict fake Web Audio API (a full music loop and every effect), since Node and jsdom have no audio. The UI test checks the Sound button on each screen, that it cycles and persists, and that game events ask for the right effects.
+
 `test:net` runs `js/net.js` with a real WebRTC stack (node-datachannel), a local PeerJS server and a local MQTT broker: a direct link, a blocked direct link that falls back to the relay, a wrong room, the matchmaking server down, and the TV going away and coming back.
 
 ## Not done yet
 
-- Not tested on real Xbox hardware or real phones. The UI tests use a simulated DOM, and the network tests use local servers; the public PeerJS, TURN and MQTT servers can't be reached from the test machine.
+- Not tested on real Xbox hardware or real phones. The sound has not been listened to on a real browser yet; its levels were only measured with an offline render. The UI tests use a simulated DOM, and the network tests use local servers; the public PeerJS, TURN and MQTT servers can't be reached from the test machine.
 - No development cards, no bank card limits, no spectator mode.
 - Player trades go to the first player who accepts; the offerer cannot pick between takers.

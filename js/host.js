@@ -6,8 +6,10 @@ import {
 import { renderBoard, esc } from './render.js';
 import { iconSvg } from './icons.js';
 import { createHost, makeRoomCode, netMode, relayOverride } from './net.js';
+import { createSound, MODES, MODE_LABELS } from './sound.js';
 
 const SAVE_KEY = 'hexfront:host';
+const SOUND_KEY = 'hexfront:sound';
 const root = document.getElementById('app');
 
 const app = {
@@ -114,8 +116,10 @@ function onMessage(conn, msg) {
     case 'act': {
       const pid = seatOfConn(conn);
       if (pid < 0 || !app.game) return;
+      const before = soundSnapshot(app.game, pid);
       const res = applyAction(app.game, pid, msg.action);
       if (!res.ok) { app.net.send(conn, { t: 'error', error: res.error }); return; }
+      actionSounds(before, app.game, pid, msg.action);
       delete app.previews[pid];
       save(); broadcast(); render();
       return;
@@ -151,6 +155,7 @@ function handleJoin(conn, msg) {
     seat = app.seats.find((s) => !s.conn && s.name.toLowerCase() === name.toLowerCase());
     if (seat) seat.clientId = clientId;
   }
+  let joinCue = null;
   if (!seat) {
     if (app.game) {
       app.net.send(conn, { t: 'denied', reason: 'A game is already running. To retake a seat, join with the same name as a disconnected player.' });
@@ -162,12 +167,16 @@ function handleJoin(conn, msg) {
     }
     seat = { clientId, name, color: PLAYER_COLORS[app.seats.length], conn: null };
     app.seats.push(seat);
+    joinCue = 'join';
+  } else if (seat.conn !== conn) {
+    joinCue = 'rejoin';
   }
   // Drop any other seat still bound to this connection.
   app.seats.forEach((s) => { if (s !== seat && s.conn === conn) s.conn = null; });
   seat.conn = conn;
   if (!app.game) seat.name = name;
   app.net.send(conn, { t: 'joined', seat: app.seats.indexOf(seat) });
+  if (joinCue) cue(joinCue);
   save(); broadcast(); render();
 }
 
@@ -185,6 +194,7 @@ function startGame() {
     seed: Math.floor(Math.random() * 2 ** 31),
   });
   app.previews = {};
+  cue('start');
   save(); broadcast(); render();
 }
 
@@ -222,6 +232,7 @@ function render() {
   if (!app.room) return;
   if (app.game) renderGame();
   else renderLobby();
+  refreshSoundUi();
 }
 
 function renderStatus() {
@@ -281,6 +292,7 @@ function renderLobby() {
     <footer class="footer">
       <button id="fsBtn" class="tv-btn small">Full screen</button>
       <button id="newRoomBtn" class="tv-btn small">New room code</button>
+      ${soundButton()}
     </footer>
   </div>`;
   renderStatus();
@@ -399,7 +411,8 @@ function renderGame() {
       <ol class="log">${log}</ol>
       <div class="mini-join">
         <div class="mini-qr">${qrSvg(url)}</div>
-        <div>Rejoin: room <b>${esc(app.room)}</b><br><span class="status-text" data-status></span><br><span class="notice" data-notice></span></div>
+        <div class="mini-text">Rejoin: room <b>${esc(app.room)}</b><br><span class="status-text" data-status></span><br><span class="notice" data-notice></span>
+          <div class="side-tools">${soundButton()}</div></div>
       </div>
     </aside>
     ${over ? `<div class="overlay"><div class="winner" style="--pc:${g.players[g.winner].color}">
@@ -407,7 +420,7 @@ function renderGame() {
         <h1>${esc(g.players[g.winner].name)} wins!</h1>
         <ol class="final">${g.players.slice().sort((a, b) => victoryPoints(g, b.id) - victoryPoints(g, a.id))
           .map((p) => `<li style="--pc:${p.color}"><span class="swatch"></span>${esc(p.name)} <b>${victoryPoints(g, p.id)}</b></li>`).join('')}</ol>
-        <button id="againBtn" class="tv-btn primary">Play again</button>
+        <div class="row"><button id="againBtn" class="tv-btn primary">Play again</button>${soundButton()}</div>
       </div></div>` : ''}
   </div>`;
   renderStatus();
@@ -433,6 +446,163 @@ async function keepAwake() {
 }
 document.addEventListener('visibilitychange', keepAwake);
 document.addEventListener('click', keepAwake);
+
+// ---------- sound ----------
+// Music and effects come from js/sound.js and only play on the TV. Browsers start
+// audio only after an input on this page (a phone's message doesn't count), so any
+// press, click or key here unlocks it; until then a small chip says how.
+
+const sound = createSound();
+const cues = {}; // how often each effect was asked for (tests and debugging)
+let lastOnMode = 'on'; // what M switches back to
+let pressLocked = null; // was the sound still locked when the current press began?
+let pressAt = 0;
+let absorbedPress = false;
+let soundChip = null;
+
+function loadSoundMode() {
+  try {
+    const m = localStorage.getItem(SOUND_KEY);
+    if (MODES.includes(m)) return m;
+  } catch { /* storage blocked */ }
+  return 'on';
+}
+
+function setSoundMode(mode) {
+  if (mode !== 'off') lastOnMode = mode;
+  sound.setMode(mode);
+  try { localStorage.setItem(SOUND_KEY, mode); } catch { /* storage blocked */ }
+  if (mode !== 'off') sound.unlock();
+  refreshSoundUi();
+}
+
+function cue(name, arg) {
+  cues[name] = (cues[name] || 0) + 1;
+  sound.play(name, arg);
+}
+
+const handTotal = (hand) => RESOURCES.reduce((n, r) => n + (hand[r] || 0), 0);
+
+function soundSnapshot(g, pid) {
+  return { current: g.current, holder: g.longest.holder, hand: handTotal(g.players[pid].hand) };
+}
+
+// Effects for an action the engine accepted, worked out from the action and the new state.
+function actionSounds(before, g, pid, action) {
+  try {
+    let lag = 0.35; // when the follow-up cues (winner, longest network, next turn) start
+    switch (action.type) {
+      case 'build':
+        cue(action.item);
+        if (action.item === 'colony') lag = 0.5;
+        break;
+      case 'roll': {
+        const sum = g.dice[0] + g.dice[1];
+        cue('roll', { sum });
+        if (sum === 7) {
+          cue('raid', { delay: 0.6 });
+        } else {
+          const cards = Object.values(g.production.gains).reduce((n, bag) => n + handTotal(bag), 0);
+          cue('production', { cards, delay: 0.7 });
+        }
+        lag = 1.2;
+        break;
+      }
+      case 'discard': cue('discard'); break;
+      case 'moveRaider':
+        cue('raiders');
+        // Only one player next to the raiders: the engine stole straight away.
+        if (handTotal(g.players[pid].hand) > before.hand) cue('steal', { delay: 0.5 });
+        lag = 0.8;
+        break;
+      case 'steal': cue('steal'); break;
+      case 'bankTrade': cue('bank'); break;
+      case 'offerTrade': cue('offer'); break;
+      case 'acceptTrade': cue('accept'); break;
+      case 'declineTrade':
+      case 'cancelTrade': cue('decline'); break;
+      case 'endTurn': lag = 0; break;
+      default:
+    }
+    if (g.phase === 'gameover') {
+      cue('gameover', { delay: lag });
+      return;
+    }
+    if (g.longest.holder !== before.holder && g.longest.holder !== null) {
+      cue('longest', { delay: lag });
+      lag += 0.7;
+    }
+    if (g.current !== before.current) cue('turn', { delay: lag });
+  } catch { /* a sound must never break the game */ }
+}
+
+function soundButton() {
+  return `<button class="tv-btn small sound-btn" data-sound-toggle data-mode="${sound.mode}">${MODE_LABELS[sound.mode]}</button>`;
+}
+
+const soundLocked = () => sound.available() && sound.mode !== 'off' && !sound.running();
+
+function refreshSoundUi() {
+  document.querySelectorAll('[data-sound-toggle]').forEach((b) => {
+    b.textContent = MODE_LABELS[sound.mode];
+    b.dataset.mode = sound.mode;
+  });
+  // The chip lives outside #app so re-renders leave it alone.
+  if (!soundChip && document.body) {
+    soundChip = document.createElement('div');
+    soundChip.className = 'sound-chip';
+    soundChip.setAttribute('data-sound-chip', '');
+    soundChip.setAttribute('role', 'status');
+    soundChip.textContent = 'Press A on the TV (or click) to turn on sound';
+    document.body.appendChild(soundChip);
+  }
+  if (soundChip) soundChip.hidden = !soundLocked();
+}
+
+// Any input on the TV page: try to start the audio, until the browser lets it run.
+function onGesture(e) {
+  if (e.type === 'pointerdown' || e.type === 'keydown') {
+    pressLocked = soundLocked();
+    pressAt = Date.now();
+  }
+  if (soundLocked()) sound.unlock();
+}
+['pointerdown', 'touchend', 'keydown', 'click'].forEach((type) => document.addEventListener(type, onGesture, true));
+
+// The sound button, on every screen (delegated, since renders replace the markup).
+document.addEventListener('click', (e) => {
+  const btn = e.target && e.target.closest && e.target.closest('[data-sound-toggle]');
+  if (!btn) return;
+  const locked = Date.now() - pressAt < 1500 && pressLocked !== null ? pressLocked : soundLocked();
+  pressLocked = null;
+  if (locked && !absorbedPress) {
+    // This press is what turns the sound on; later presses change the setting.
+    absorbedPress = true;
+    sound.unlock();
+    refreshSoundUi();
+    return;
+  }
+  setSoundMode(MODES[(MODES.indexOf(sound.mode) + 1) % MODES.length]);
+});
+
+// M mutes and unmutes.
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 'm' && e.key !== 'M') || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  const t = e.target;
+  if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+  setSoundMode(sound.mode === 'off' ? lastOnMode : 'off');
+});
+
+// Once the page has had an input, browsers let a suspended context resume without a new one.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && soundLocked()) sound.unlock();
+});
+
+sound.setMode(loadSoundMode());
+if (sound.mode !== 'off') lastOnMode = sound.mode;
+sound.onChange = refreshSoundUi;
+sound.unlock(); // plays at once where the browser allows autoplay; otherwise the first input does it
+refreshSoundUi();
 
 // ---------- boot ----------
 
@@ -472,4 +642,4 @@ boot();
 keepAwake();
 
 // Exposed for automated tests and debugging in the browser console.
-window.hexfront = { app };
+window.hexfront = { app, sound, cues };
