@@ -112,28 +112,42 @@ body {
 .resume .row { display: flex; gap: 2vw; justify-content: center; margin-top: 3vh; }
 
 /* ---------- lobby ---------- */
-.lobby { display: grid; grid-template-rows: auto 1fr auto auto; gap: 2.5vh; }
+/* The join and seats row sizes to its content and How to win takes what is left (clipping if it must),
+   so the How to win card can never cover the Start game button. */
+.lobby { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 2vh; }
+.lobby .logo { line-height: 1; }
+.lobby .card { padding: 2vh 2.5vw; }
 .title { text-align: center; }
 .tagline { margin: 0.5vh 0 0; color: var(--muted); font-size: 1.4rem; }
 .lobby-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 2.5vw; min-height: 0; }
 .join-card { display: flex; gap: 2.5vw; align-items: center; }
-.qr { width: 34vh; height: 34vh; flex: none; background: #fff; border-radius: 1.5vh; padding: 1vh; }
+.qr { width: min(34vh, 19vw); height: min(34vh, 19vw); flex: none; background: #fff; border-radius: 1.5vh; padding: 1vh; }
 .qr svg { width: 100%; height: 100%; display: block; }
 .join-text .label { color: var(--muted); font-size: 1.2rem; }
 .join-text .url { font-size: 1.15rem; font-weight: 600; margin: 0.6vh 0 2vh; word-break: break-all; color: #cfe8ff; }
-.room-code { font-size: 5.5rem; font-weight: 900; letter-spacing: 0.18em; color: var(--accent); line-height: 1.1; }
-.seats h2 { margin: 0 0 1.5vh; font-size: 1.6rem; }
-.slots { list-style: none; margin: 0 0 2vh; padding: 0; display: grid; gap: 0.8vh; }
+.room-code { font-size: min(5.5rem, 7vw); font-weight: 900; letter-spacing: 0.18em; color: var(--accent); line-height: 1.1; }
+.seats h2 { margin: 0 0 1.2vh; font-size: 1.6rem; }
+/* Six seats in two columns of three, so the Start game button stays in view. */
+.slots {
+  list-style: none; margin: 0 0 1.8vh; padding: 0; display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); grid-auto-flow: column;
+  gap: 0.8vh 0.8vw;
+}
 .slot {
-  display: flex; align-items: center; gap: 1vw;
-  font-size: 1.3rem; padding: 0.8vh 1.2vw; border-radius: 1.2vh;
+  display: flex; align-items: center; gap: 0.7vw; min-width: 0;
+  font-size: 1.15rem; padding: 0.6vh 0.8vw; border-radius: 1.2vh;
   background: #ffffff0d; border-left: 0.8vh solid var(--pc, #555);
 }
+.slot .swatch { width: 1.15rem; height: 1.15rem; }
 .slot.empty { color: var(--muted); border-left-color: #333; }
-.slot .pname { font-weight: 800; }
-.slot .pcolor { color: var(--muted); font-size: 1rem; margin-left: auto; }
-.rules h3 { margin: 0 0 0.6vh; }
+.slot .pname { font-weight: 800; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot .badge { margin-left: auto; flex: none; }
+.seats .hint { margin: 1.2vh 0 0; font-size: 0.95rem; line-height: 1.35; }
+.rules { align-self: start; max-height: 100%; overflow: hidden; }
+.rules-head { display: flex; align-items: center; justify-content: space-between; gap: 2vw; flex-wrap: wrap; margin: 0 0 0.8vh; }
+.rules h3 { margin: 0; }
 .rules p { margin: 0 0 1.2vh; font-size: 1.05rem; line-height: 1.4; color: #d8dbf5; }
+.rules p:last-child { margin-bottom: 0; }
 .costs { display: flex; gap: 3vw; font-size: 1.1rem; }
 .footer { display: flex; align-items: center; gap: 1.5vw; font-size: 1rem; }
 .status-text.ok { color: #7ee2a8; }

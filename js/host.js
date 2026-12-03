@@ -290,8 +290,8 @@ function renderLobby() {
   const slots = Array.from({ length: MAX_PLAYERS }, (_, i) => i).map((i) => {
     const s = app.seats[i];
     if (!s) return `<li class="slot empty"><span class="swatch"></span><span>Open seat</span></li>`;
-    return `<li class="slot" style="--pc:${s.color}"><span class="swatch"></span><span class="pname">${esc(s.name)}</span>
-      <span class="pcolor">${PLAYER_COLOR_NAMES[i]}</span>${s.conn ? '' : '<span class="badge">offline</span>'}</li>`;
+    return `<li class="slot" style="--pc:${s.color}" title="${PLAYER_COLOR_NAMES[i]}"><span class="swatch"></span><span class="pname">${esc(s.name)}</span>
+      ${s.conn ? '' : '<span class="badge">offline</span>'}</li>`;
   }).join('');
   root.innerHTML = `
   <div class="tv lobby">
@@ -321,16 +321,18 @@ function renderLobby() {
       </section>
     </div>
     <section class="card rules">
-      <h3>How to win</h3>
+      <div class="rules-head">
+        <h3>How to win</h3>
+        <div class="costs">
+          <span>${ITEM_NAMES.conduit} ${costHtml(COSTS.conduit)}</span>
+          <span>${ITEM_NAMES.outpost} ${costHtml(COSTS.outpost)}</span>
+          <span>${ITEM_NAMES.colony} ${costHtml(COSTS.colony)}</span>
+        </div>
+      </div>
       <p>First to <b>${WIN_POINTS} points</b>. Outposts score 1, colonies 2, and the longest conduit network (5+) scores 2.
       Dice rolls pay every outpost touching a tile with that number. A roll of 7 sends the raiders: big hands lose half, and the roller moves the raiders to block a tile and steal a card.</p>
       <p>With ${BIG_GAME} or ${MAX_PLAYERS} players the belt grows to ${LAYOUT_SIZES.large.tiles} tiles with ${LAYOUT_SIZES.large.beacons} beacons, and after each turn the player ${SUPPLY_OFFSET} seats on gets a <b>supply run</b>: build and trade with the bank, but no dice and no player trades.
       Tap <b>?</b> on a phone for the full rules.</p>
-      <div class="costs">
-        <span>${ITEM_NAMES.conduit} ${costHtml(COSTS.conduit)}</span>
-        <span>${ITEM_NAMES.outpost} ${costHtml(COSTS.outpost)}</span>
-        <span>${ITEM_NAMES.colony} ${costHtml(COSTS.colony)}</span>
-      </div>
     </section>
     <footer class="footer">
       <button id="fsBtn" class="tv-btn small">Full screen</button>
