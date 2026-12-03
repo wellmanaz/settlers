@@ -9,6 +9,13 @@ import { iconSvg } from './icons.js';
 import { createHost, makeRoomCode, netMode, relayOverride } from './net.js';
 import { createSound, MODES, MODE_LABELS } from './sound.js';
 
+// The TV page is worked with Edge's pointer on an Xbox (stick moves it, A
+// clicks), and with a mouse and keyboard on a PC; the phones do the rest.
+const ON_XBOX = /xbox/i.test((typeof navigator !== 'undefined' && navigator.userAgent) || '');
+const TV_HINT = ON_XBOX
+  ? 'On the TV: the left stick moves the pointer, A clicks'
+  : 'On this screen: click the buttons · M turns the sound off and on';
+
 const SAVE_KEY = 'hexfront:host';
 const SOUND_KEY = 'hexfront:sound';
 const root = document.getElementById('app');
@@ -329,6 +336,7 @@ function renderLobby() {
       <button id="fsBtn" class="tv-btn small">Full screen</button>
       <button id="newRoomBtn" class="tv-btn small">New room code</button>
       ${soundButton()}
+      <span class="hint tv-hint">${TV_HINT}</span>
     </footer>
   </div>`;
   renderStatus();
@@ -594,7 +602,7 @@ function refreshSoundUi() {
     soundChip.className = 'sound-chip';
     soundChip.setAttribute('data-sound-chip', '');
     soundChip.setAttribute('role', 'status');
-    soundChip.textContent = 'Press A on the TV (or click) to turn on sound';
+    soundChip.textContent = ON_XBOX ? 'Press A on the TV to turn on sound' : 'Click or press any key to turn on sound';
     document.body.appendChild(soundChip);
   }
   if (soundChip) soundChip.hidden = !soundLocked();
